@@ -1,13 +1,13 @@
 {
-  "originHash" : "2922ebc817e8dbcec67abf9e0dc51732417158a9f44702e4bce3e49c80700a18",
+  "originHash" : "12072cc452c715c80f722f32b835abca022967c18509968690efe98d982f52c1",
   "pins" : [
     {
       "identity" : "atprototypes",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/germ-network/AtprotoTypes.git",
       "state" : {
-        "branch" : "ci/repo-standard",
-        "revision" : "c81a084f2e46d00e32fbe53e96fdab4bb797a825"
+        "revision" : "705a82d02e9595368eaefaba3a2421fe38acf202",
+        "version" : "0.13.0"
       }
     },
     {
@@ -15,8 +15,8 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/germ-network/GermConvenience.git",
       "state" : {
-        "branch" : "add-always-responder-to-mockhttpfetcher",
-        "revision" : "5f76ef80903dd0d5c804ffe9f48dd5427fced3cf"
+        "revision" : "c403d9aaeb0a95c41f72db58e7375c8d13627873",
+        "version" : "0.16.0"
       }
     },
     {
