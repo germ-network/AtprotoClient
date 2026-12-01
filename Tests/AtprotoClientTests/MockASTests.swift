@@ -74,19 +74,18 @@ struct MockASTests {
 			try await Self.metadataBody(authorizationServer)
 		)
 
-		let advertised: [String: MockAS.Endpoint] = [
-			"jwks_uri": .jwks,
-			"authorization_endpoint": .authorization,
-			"token_endpoint": .token,
-			"revocation_endpoint": .revocation,
-			"pushed_authorization_request_endpoint": .pushedAuthorizationRequest,
+		//spelled out from the bare mock host rather than built with `url(for:)`
+		//or `issuerUrl`, so a wrong path or prefix in the builder fails here
+		let issuer = authorizationServer.serviceUrl.absoluteString
+		let advertised = [
+			"jwks_uri": "/oauth/jwks",
+			"authorization_endpoint": "/oauth/authorize",
+			"token_endpoint": "/oauth/token",
+			"revocation_endpoint": "/oauth/revoke",
+			"pushed_authorization_request_endpoint": "/oauth/par",
 		]
-		for (key, endpoint) in advertised {
-			#expect(
-				metadata[key] as? String
-					== authorizationServer.url(for: endpoint).absoluteString,
-				"\(key)"
-			)
+		for (key, path) in advertised {
+			#expect(metadata[key] as? String == issuer + path, "\(key)")
 		}
 	}
 
