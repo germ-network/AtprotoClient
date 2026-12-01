@@ -1,5 +1,35 @@
 # @germ-network/atprotoclient
 
+## 0.15.0
+
+### Minor Changes
+
+- [#74](https://github.com/germ-network/AtprotoClient/pull/74) [`c790402`](https://github.com/germ-network/AtprotoClient/commit/c790402544f9a54404068457d6562b077adec8b4) Thanks [@ThisIsMissEm](https://github.com/ThisIsMissEm)! - Add `MockAS`, a mock OAuth authorization server, and give `MockPDS` one
+
+  `MockPDS()` is now its own authorization server, as a self-hosted PDS is: it answers the authorization server metadata and `/oauth/*` endpoints for its own `serviceUrl`. `MockPDS.withEntryway(_:)` instead puts a PDS behind a separate authorization server host, optionally shared between several PDSes.
+
+  The fix is the authorization server metadata's `issuer`. The protected resource metadata already named `serviceUrl` as the authorization server, but the metadata it pointed at had a hard-coded `https://example.com` issuer, which fails discovery's exact `issuer` match. The metadata is now built from the issuer, so the two agree. Mock hosts are now lowercased, since the issuer is the host's origin.
+
+  Only the metadata is served by default. Requests to the other advertised endpoints (`MockAS.Endpoint`) that a test has not scripted now throw `MockHTTPFetcher.Errors.unmockedRequest`, including on a self-hosted `MockPDS`, where they used to get an `InvalidRequest` 400. Other unknown `/oauth/` paths there get a plain 404. A test that goes past discovery has to script each endpoint it reaches (pushed authorization request, token, revocation) on `authorizationServer.fetcher`.
+
+  `MockAS` answers through a `MockHTTPFetcher` that always serves the metadata. Tests script the other endpoints on `fetcher` and read back what the client sent, using `url(for:)` with `MockAS.Endpoint` to address them. A router that has the raw request can pass it to `response(for:)`, and use `handles(_:)` to decide which requests are for the authorization server.
+
+  Other `MockPDS` changes:
+
+  - `response(for: BundledHTTPRequest, authedDid:)` accepts a raw request, for routers that already have one, so OAuth requests no longer pass through `XRPCRequestComponents`.
+  - `recordNotFoundStatus` sets the status a missing record is reported with, since implementations differ: the reference PDS sends 400, tranquil sends 404. The default is 400.
+  - Paths outside `/xrpc/` that the PDS does not serve now get a plain 404, instead of an `InvalidRequest` 400.
+
+- [#75](https://github.com/germ-network/AtprotoClient/pull/75) [`e585391`](https://github.com/germ-network/AtprotoClient/commit/e585391736bb597df9c293636ef0960aa16bdcd4) Thanks [@germ-mark](https://github.com/germ-mark)! - Require Swift 6.3 (swift-tools-version 6.3).
+
+### Patch Changes
+
+- [#72](https://github.com/germ-network/AtprotoClient/pull/72) [`1099735`](https://github.com/germ-network/AtprotoClient/commit/1099735fda538b1bdb4fa3f3c09164aa8805c702) Thanks [@ThisIsMissEm](https://github.com/ThisIsMissEm)! - Bump minimum iOS version to 18
+
+  This matches the minimum iOS version used by oauth4swift, which this package depends on.
+
+- [#74](https://github.com/germ-network/AtprotoClient/pull/74) [`c11d209`](https://github.com/germ-network/AtprotoClient/commit/c11d209e397e8fddc03da493b4eeb5ddb203e35a) Thanks [@ThisIsMissEm](https://github.com/ThisIsMissEm)! - `XRPCRequestComponents.constructUrl` no longer appends a bare `?` to the URL when there are no query items
+
 ## 0.14.1
 
 ### Patch Changes
