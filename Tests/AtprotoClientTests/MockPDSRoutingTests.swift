@@ -64,4 +64,31 @@ struct MockPDSRoutingTests {
 		let value = try #require(body["value"] as? [String: Any])
 		#expect(value["subject"] as? String == subject.rawValue)
 	}
+
+	@Test(
+		"a malformed XRPC path is an InvalidRequest, not a thrown error",
+		arguments: [
+			"/xrpc/",
+			"/xrpc//",
+			"/xrpc/com.atproto.repo.getRecord/",
+			"/xrpc/com.atproto.repo.getRecord/extra",
+			"/xrpc/not-an-nsid",
+		]
+	)
+	func malformedXrpcPathIsInvalidRequest(path: String) async throws {
+		let pds = try MockPDS()
+
+		let response = try await pds.response(
+			for: .init(
+				url: try #require(URL(string: pds.serviceUrl.absoluteString + path))
+			),
+			authedDid: nil
+		)
+
+		#expect(response.response.status == .badRequest)
+		let body = try #require(
+			try JSONSerialization.jsonObject(with: response.data) as? [String: Any]
+		)
+		#expect(body["error"] as? String == "InvalidRequest")
+	}
 }
