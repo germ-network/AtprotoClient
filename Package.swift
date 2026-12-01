@@ -17,12 +17,13 @@ let package = Package(
 	dependencies: [
 		.package(
 			url: "https://github.com/germ-network/AtprotoTypes.git",
-			// 0.11.0 includes the Swift API naming updates.
-			from: "0.12.0"
+			// 0.13.0 raises the platform minimums to iOS 18 / macOS 15.
+			from: "0.13.0"
 		),
 		.package(
 			url: "https://github.com/germ-network/GermConvenience.git",
-			from: "0.15.0"
+			// 0.16.0 adds URL.origin and MockHTTPFetcher.always.
+			from: "0.16.0"
 		),
 		.package(
 			url: "https://github.com/apple/swift-crypto.git",
@@ -51,6 +52,7 @@ let package = Package(
 				.product(name: "AtprotoTypesMocks", package: "AtprotoTypes"),
 				"GermConvenience",
 				.product(name: "GermConvenienceHTTP", package: "GermConvenience"),
+				.product(name: "GermConvenienceMocks", package: "GermConvenience"),
 				.product(name: "HTTPTypes", package: "swift-http-types"),
 				.product(name: "Mockable", package: "AtprotoTypes"),
 			]
@@ -60,6 +62,7 @@ let package = Package(
 			dependencies: [
 				"AtprotoClient", "AtprotoClientMocks",
 				.product(name: "GermConvenienceHTTP", package: "GermConvenience"),
+				.product(name: "GermConvenienceMocks", package: "GermConvenience"),
 				.product(
 					name: "GermConvenienceURLSession",
 					package: "GermConvenience"),
