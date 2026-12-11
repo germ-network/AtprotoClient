@@ -88,8 +88,16 @@
 			lock.withLock { _queue }?.sync {}
 		}
 
+		struct StartTimeout: Error {}
+
 		func waitUntilStarted() async throws {
-			while starts == 0 { try await Task.sleep(for: .milliseconds(1)) }
+			let deadline = ContinuousClock.now + .seconds(2)
+			while starts == 0 {
+				guard ContinuousClock.now < deadline else {
+					throw StartTimeout()
+				}
+				try await Task.sleep(for: .milliseconds(1))
+			}
 		}
 
 		func fetcher(timeout: Duration = .seconds(30)) -> Atproto.DNSSDTXTFetcher {
@@ -198,6 +206,106 @@
 		}
 	}
 
+	/// The decode of dnssd's raw callback values into a `DNSSDReply`.
+	struct DNSSDReplyDecodeTests {
+		private let noError = DNSServiceErrorType(kDNSServiceErr_NoError)
+		private let add = DNSServiceFlags(kDNSServiceFlagsAdd)
+		private let moreComing = DNSServiceFlags(kDNSServiceFlagsMoreComing)
+
+		private func decode(
+			flags: DNSServiceFlags, errorCode: DNSServiceErrorType? = nil,
+			rdata: [UInt8]? = txtRdata("did=did:plc:a"), rdataLength: UInt16? = nil
+		) -> DNSSDReply {
+			let code = errorCode ?? noError
+			guard let rdata else {
+				return DNSSDReply(
+					flags: flags, errorCode: code, recordType: txtType,
+					rdataLength: rdataLength ?? 0, rdata: nil)
+			}
+			return rdata.withUnsafeBytes {
+				DNSSDReply(
+					flags: flags, errorCode: code, recordType: txtType,
+					rdataLength: rdataLength ?? UInt16(rdata.count),
+					rdata: $0.baseAddress)
+			}
+		}
+
+		@Test(arguments: [false, true])
+		func moreComingFollowsItsFlag(set: Bool) {
+			let reply = decode(flags: add | (set ? moreComing : 0))
+			guard case .record(_, let decoded, _, _) = reply else {
+				Issue.record("expected a record, got \(reply)")
+				return
+			}
+			#expect(decoded == set)
+		}
+
+		@Test(arguments: [false, true])
+		func isAddedFollowsItsFlag(set: Bool) {
+			let reply = decode(flags: set ? add : 0)
+			guard case .record(let decoded, _, _, _) = reply else {
+				Issue.record("expected a record, got \(reply)")
+				return
+			}
+			#expect(decoded == set)
+		}
+
+		@Test func theRecordCarriesItsTypeAndRdata() {
+			#expect(
+				decode(flags: add)
+					== .record(
+						isAdded: true, moreComing: false,
+						recordType: txtType,
+						rdata: txtRdata("did=did:plc:a")))
+		}
+
+		@Test func theRecordTypeIsPassedThrough() {
+			let reply = [UInt8]([1, 2]).withUnsafeBytes {
+				DNSSDReply(
+					flags: add, errorCode: noError, recordType: cnameType,
+					rdataLength: 2, rdata: $0.baseAddress)
+			}
+			#expect(
+				reply
+					== .record(
+						isAdded: true, moreComing: false,
+						recordType: cnameType,
+						rdata: [1, 2]))
+		}
+
+		/// dnssd leaves flags, type and rdata undefined on an error, so a nonzero
+		/// code wins over whatever else the callback was handed.
+		@Test func aNonzeroErrorCodeIsAnErrorWithoutReadingTheRest() {
+			let failure = DNSServiceErrorType(kDNSServiceErr_NoSuchName)
+			let reply = DNSSDReply(
+				flags: add | moreComing, errorCode: failure, recordType: txtType,
+				rdataLength: 1000,
+				rdata: UnsafeRawPointer(bitPattern: 0x10))
+			#expect(reply == .error(failure))
+		}
+
+		@Test func aMissingRdataPointerIsEmptyRdata() {
+			let reply = decode(flags: add, rdata: nil, rdataLength: 5)
+			#expect(
+				reply
+					== .record(
+						isAdded: true, moreComing: false,
+						recordType: txtType, rdata: []
+					))
+		}
+
+		@Test func aZeroRdataLengthIsEmptyRdata() {
+			let reply = decode(flags: add, rdataLength: 0)
+			#expect(
+				reply
+					== .record(
+						isAdded: true, moreComing: false,
+						recordType: txtType, rdata: []
+					))
+		}
+	}
+
+	@Suite(.timeLimit(.minutes(1)))
 	struct DNSSDTXTFetcherLifecycleTests {
 		private let name = "_atproto.example.com"
 
@@ -395,7 +503,7 @@
 
 		@Test func findsTheTXTRecordOfAKnownHandle() async throws {
 			let records = try await Atproto.DNSSDTXTFetcher()
-				.txtRecords(name: "_atproto.pfrazee.com")
+				.txtRecords(name: "_atproto.bsky.app")
 			#expect(records.contains { $0.hasPrefix("did=did:plc:") })
 		}
 

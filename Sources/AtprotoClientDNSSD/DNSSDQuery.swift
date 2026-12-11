@@ -18,6 +18,31 @@
 		case record(isAdded: Bool, moreComing: Bool, recordType: UInt16, rdata: [UInt8])
 		/// dnssd reported a nonzero `DNSServiceErrorType`.
 		case error(DNSServiceErrorType)
+
+		/// Decodes the raw values of a `DNSServiceQueryRecordReply` callback. The
+		/// error code is checked first; flags, type and rdata are read only when it
+		/// is zero, and rdata is copied only when the pointer is set.
+		init(
+			flags: DNSServiceFlags, errorCode: DNSServiceErrorType, recordType: UInt16,
+			rdataLength: UInt16, rdata: UnsafeRawPointer?
+		) {
+			guard errorCode == DNSServiceErrorType(kDNSServiceErr_NoError) else {
+				self = .error(errorCode)
+				return
+			}
+			let bytes =
+				rdata.map {
+					Array(
+						UnsafeRawBufferPointer(
+							start: $0, count: Int(rdataLength)))
+				}
+				?? []
+			self = .record(
+				isAdded: flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0,
+				moreComing: flags & DNSServiceFlags(kDNSServiceFlagsMoreComing)
+					!= 0,
+				recordType: recordType, rdata: bytes)
+		}
 	}
 
 	/// Starts a TXT query whose replies arrive on `queue`, and returns the function
@@ -85,10 +110,11 @@
 	}
 
 	/// A started query's `DNSServiceRef` and the retained context passed with it.
-	/// Touched only on the query's queue.
+	/// `stop()` runs once, on the query's queue, and deallocates the ref before
+	/// releasing the context so no callback can see a released context.
 	private final class RunningQuery: @unchecked Sendable {
-		private var ref: DNSServiceRef?
-		private var context: Unmanaged<ReplyContext>?
+		private let ref: DNSServiceRef
+		private let context: Unmanaged<ReplyContext>
 
 		init(ref: DNSServiceRef, context: Unmanaged<ReplyContext>) {
 			self.ref = ref
@@ -96,36 +122,17 @@
 		}
 
 		func stop() {
-			guard let ref else { return }
 			DNSServiceRefDeallocate(ref)
-			context?.release()
-			self.ref = nil
-			context = nil
+			context.release()
 		}
 	}
 
 	private let systemReply: DNSServiceQueryRecordReply = {
 		_, flags, _, errorCode, _, recordType, _, rdataLength, rdata, _, context in
 		guard let context else { return }
-		let reply = Unmanaged<ReplyContext>.fromOpaque(context).takeUnretainedValue()
-		guard errorCode == DNSServiceErrorType(kDNSServiceErr_NoError) else {
-			reply.onReply(.error(errorCode))
-			return
-		}
-		let bytes =
-			if let rdata, rdataLength > 0 {
-				Array(
-					UnsafeBufferPointer(
-						start: rdata.assumingMemoryBound(to: UInt8.self),
-						count: Int(rdataLength)))
-			} else {
-				[UInt8]()
-			}
-		reply.onReply(
-			.record(
-				isAdded: flags & DNSServiceFlags(kDNSServiceFlagsAdd) != 0,
-				moreComing: flags & DNSServiceFlags(kDNSServiceFlagsMoreComing)
-					!= 0,
-				recordType: recordType, rdata: bytes))
+		Unmanaged<ReplyContext>.fromOpaque(context).takeUnretainedValue().onReply(
+			DNSSDReply(
+				flags: flags, errorCode: errorCode, recordType: recordType,
+				rdataLength: rdataLength, rdata: rdata))
 	}
 #endif

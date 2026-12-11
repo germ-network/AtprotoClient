@@ -20,8 +20,8 @@
 			let timeout: Duration
 			let query: DNSSDQuery
 
-			/// Creates a fetcher whose lookups each end after `timeout` with
-			/// `DNSTXTFetcherError.timedOut`, never an empty answer.
+			/// Creates a fetcher that fails a lookup with `DNSTXTFetcherError.timedOut`
+			/// once `timeout` passes without an answer.
 			public init(timeout: Duration = .seconds(5)) {
 				self.init(timeout: timeout, query: .system)
 			}
@@ -33,9 +33,12 @@
 
 			/// Returns the TXT records for `name`, empty on NXDOMAIN or NODATA.
 			///
-			/// Throws `DNSTXTFetcherError.timedOut` when
-			/// `timeout` passes, `.resolverFailure(code:)` for any other dnssd error,
-			/// and `CancellationError` promptly when the calling task is cancelled.
+			/// An empty result is what the system resolver reports as a negative
+			/// answer; it may report the same when its upstream resolver fails.
+			///
+			/// Throws `DNSTXTFetcherError.timedOut` when `timeout` passes,
+			/// `.resolverFailure(code:)` for any other dnssd error, and
+			/// `CancellationError` promptly when the calling task is cancelled.
 			public func txtRecords(name: String) async throws -> [String] {
 				try await DNSSDLookup(name: name, timeout: timeout, query: query)
 					.run()
