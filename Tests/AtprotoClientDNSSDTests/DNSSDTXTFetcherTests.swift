@@ -33,16 +33,28 @@
 
 	/// A `DNSSDQuery` that plays a script of replies on the lookup's queue once
 	/// `start` has returned, as dnssd does, and counts starts and stops.
+	/// `repliesAfterStop` deliberately breaks the query contract by replying after
+	/// the stop, to exercise a lookup's guard against ending twice.
 	private final class ScriptedQuery: @unchecked Sendable {
 		private let lock = NSLock()
 		private var _starts = 0
 		private var _stops = 0
+		private var _queue: DispatchQueue?
 
 		let script: [DNSSDReply]
 		let startError: (any Error)?
+		let repliesAfterStop: [DNSSDReply]
+		let scriptDelay: DispatchTimeInterval
 
-		init(_ script: [DNSSDReply] = [], startError: (any Error)? = nil) {
+		init(
+			_ script: [DNSSDReply] = [],
+			repliesAfterStop: [DNSSDReply] = [],
+			scriptDelay: DispatchTimeInterval = .seconds(0),
+			startError: (any Error)? = nil
+		) {
 			self.script = script
+			self.repliesAfterStop = repliesAfterStop
+			self.scriptDelay = scriptDelay
 			self.startError = startError
 		}
 
@@ -54,15 +66,30 @@
 				if let startError { throw startError }
 				lock.withLock {
 					_starts += 1
+					_queue = queue
 				}
-				queue.async {
+				queue.asyncAfter(deadline: .now() + self.scriptDelay) {
 					for reply in self.script { onReply(reply) }
 				}
 				return { [self] in
 					dispatchPrecondition(condition: .onQueue(queue))
 					lock.withLock { _stops += 1 }
+					queue.async {
+						for reply in self.repliesAfterStop {
+							onReply(reply)
+						}
+					}
 				}
 			}
+		}
+
+		/// Returns once everything already queued on the lookup's queue has run.
+		func drain() {
+			lock.withLock { _queue }?.sync {}
+		}
+
+		func waitUntilStarted() async throws {
+			while starts == 0 { try await Task.sleep(for: .milliseconds(1)) }
 		}
 
 		func fetcher(timeout: Duration = .seconds(30)) -> Atproto.DNSSDTXTFetcher {
@@ -172,34 +199,137 @@
 	}
 
 	struct DNSSDTXTFetcherLifecycleTests {
+		private let name = "_atproto.example.com"
+
 		/// A silent resolver ends at our deadline with `.timedOut`, never `[]`.
 		@Test func hittingTheDeadlineThrowsTimedOut() async throws {
-			Issue.record("pending")
+			let fake = ScriptedQuery()
+			await #expect(throws: Atproto.DNSTXTFetcherError.timedOut) {
+				try await fake.fetcher(timeout: .milliseconds(100)).txtRecords(
+					name: name)
+			}
 		}
 
 		/// A caller cancelled mid-query gets `CancellationError` well before the
 		/// deadline, not after it.
 		@Test func cancellingARunningQueryThrowsCancellationErrorPromptly() async throws {
-			Issue.record("pending")
+			let fake = ScriptedQuery()
+			let fetcher = fake.fetcher(timeout: .seconds(30))
+			let task = Task { try await fetcher.txtRecords(name: name) }
+			try await fake.waitUntilStarted()
+
+			let start = ContinuousClock.now
+			task.cancel()
+			await #expect(throws: CancellationError.self) { try await task.value }
+			#expect(ContinuousClock.now - start < .seconds(1))
 		}
 
 		/// Cancellation that lands before the query is installed must still end the
 		/// lookup, without starting a query. The task cancels itself before calling,
 		/// so the ordering is deterministic.
 		@Test func cancellingBeforeTheQueryStartsNeverStartsIt() async throws {
-			Issue.record("pending")
+			let fake = ScriptedQuery([txt("did=did:plc:a")])
+			let fetcher = fake.fetcher()
+			let task = Task {
+				withUnsafeCurrentTask { $0?.cancel() }
+				return try await fetcher.txtRecords(name: name)
+			}
+
+			await #expect(throws: CancellationError.self) { try await task.value }
+			#expect(fake.starts == 0)
+			#expect(fake.stops == 0)
+		}
+
+		enum Ending: CaseIterable {
+			case answer, error, deadline, cancellation
 		}
 
 		/// Whatever ends a lookup - an answer, an error, the deadline or
 		/// cancellation - the query is stopped exactly once, on its own queue.
-		@Test func everyEndingStopsTheQueryOnceOnItsQueue() async throws {
-			Issue.record("pending")
+		@Test(arguments: Ending.allCases)
+		func everyEndingStopsTheQueryOnceOnItsQueue(ending: Ending) async throws {
+			let fake: ScriptedQuery
+			let timeout: Duration
+			switch ending {
+			case .answer:
+				fake = ScriptedQuery([txt("did=did:plc:a")])
+				timeout = .seconds(30)
+			case .error:
+				fake = ScriptedQuery([
+					.error(code(kDNSServiceErr_ServiceNotRunning))
+				])
+				timeout = .seconds(30)
+			case .deadline:
+				fake = ScriptedQuery()
+				timeout = .milliseconds(50)
+			case .cancellation:
+				fake = ScriptedQuery()
+				timeout = .seconds(30)
+			}
+			let fetcher = fake.fetcher(timeout: timeout)
+			let task = Task { try await fetcher.txtRecords(name: name) }
+			if ending == .cancellation {
+				try await fake.waitUntilStarted()
+				task.cancel()
+			}
+
+			_ = try? await task.value
+
+			#expect(fake.starts == 1)
+			#expect(fake.stops == 1)
+			fake.drain()
+			#expect(fake.stops == 1)
+		}
+
+		/// The deadline keeps its sub-second part: an answer at 50 ms beats a
+		/// 500 ms deadline.
+		@Test func aDeadlineKeepsItsFractionOfASecond() async throws {
+			let fake = ScriptedQuery(
+				[txt("did=did:plc:a")], scriptDelay: .milliseconds(50))
+
+			let records = try await fake.fetcher(timeout: .milliseconds(500))
+				.txtRecords(name: name)
+
+			#expect(records == ["did=did:plc:a"])
+		}
+
+		/// A finished lookup keeps nothing alive: its deadline timer is cancelled, so
+		/// the lookup is released as soon as it ends rather than at the deadline.
+		@Test(arguments: [false, true])
+		func aFinishedLookupIsReleased(cancelled: Bool) async throws {
+			let fake = ScriptedQuery(cancelled ? [] : [txt("did=did:plc:a")])
+			weak var weakLookup: DNSSDLookup?
+			do {
+				let lookup = DNSSDLookup(
+					name: name, timeout: .seconds(30), query: fake.query)
+				weakLookup = lookup
+				let task = Task { try await lookup.run() }
+				if cancelled {
+					try await fake.waitUntilStarted()
+					task.cancel()
+				}
+				_ = try? await task.value
+			}
+
+			fake.drain()
+			#expect(weakLookup == nil)
 		}
 
 		/// A reply racing the end of a lookup neither resumes the caller twice nor
 		/// replaces the result already returned.
 		@Test func aReplyAfterTheLookupEndsIsIgnored() async throws {
-			Issue.record("pending")
+			let fake = ScriptedQuery(
+				[txt("did=did:plc:a")],
+				repliesAfterStop: [
+					.error(code(kDNSServiceErr_ServiceNotRunning)),
+					txt("did=did:plc:late"),
+				])
+
+			let records = try await fake.fetcher().txtRecords(name: name)
+			fake.drain()
+
+			#expect(records == ["did=did:plc:a"])
+			#expect(fake.stops == 1)
 		}
 	}
 

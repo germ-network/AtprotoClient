@@ -37,7 +37,8 @@
 			/// `timeout` passes, `.resolverFailure(code:)` for any other dnssd error,
 			/// and `CancellationError` promptly when the calling task is cancelled.
 			public func txtRecords(name: String) async throws -> [String] {
-				try await DNSSDLookup(name: name, query: query).run()
+				try await DNSSDLookup(name: name, timeout: timeout, query: query)
+					.run()
 			}
 		}
 	}

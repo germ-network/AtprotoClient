@@ -11,39 +11,75 @@
 
 	/// One TXT lookup. All state lives on `queue`, which is also the queue the
 	/// query delivers its replies on, so no lock is needed.
+	///
+	/// A lookup ends exactly once - by answer, error, deadline or cancellation -
+	/// and stops its query on `queue` at that moment.
 	final class DNSSDLookup: @unchecked Sendable {
+		private enum State {
+			case idle
+			/// Ended before the caller's continuation was installed.
+			case endedEarly(Result<[String], any Error>)
+			case running(CheckedContinuation<[String], any Error>)
+			case ended
+		}
+
 		private let name: String
+		private let timeout: Duration
 		private let query: DNSSDQuery
 		private let queue = DispatchQueue(label: "AtprotoClientDNSSD.lookup")
 
-		private var continuation: CheckedContinuation<[String], any Error>?
+		private var state = State.idle
 		private var stop: (@Sendable () -> Void)?
+		private var deadline: (any DispatchSourceTimer)?
 		private var records: [String] = []
 
-		init(name: String, query: DNSSDQuery) {
+		init(name: String, timeout: Duration, query: DNSSDQuery) {
 			self.name = name
+			self.timeout = timeout
 			self.query = query
 		}
 
 		func run() async throws -> [String] {
-			try await withCheckedThrowingContinuation { continuation in
-				queue.async { self.install(continuation) }
+			try await withTaskCancellationHandler {
+				try await withCheckedThrowingContinuation { continuation in
+					queue.async { self.install(continuation) }
+				}
+			} onCancel: {
+				queue.async { self.finish(.failure(CancellationError())) }
 			}
 		}
 
 		private func install(_ continuation: CheckedContinuation<[String], any Error>) {
-			self.continuation = continuation
-			do {
-				stop = try query.start(name, queue) { [self] reply in
-					handle(reply)
+			switch state {
+			case .endedEarly(let result):
+				state = .ended
+				continuation.resume(with: result)
+			case .idle:
+				state = .running(continuation)
+				do {
+					stop = try query.start(name, queue) { [self] reply in
+						handle(reply)
+					}
+				} catch {
+					finish(.failure(error))
+					return
 				}
-			} catch {
-				finish(.failure(error))
+				let timer = DispatchSource.makeTimerSource(queue: queue)
+				let (seconds, attoseconds) = timeout.components
+				timer.schedule(
+					deadline: .now() + .seconds(Int(seconds))
+						+ .nanoseconds(Int(attoseconds / 1_000_000_000)))
+				timer.setEventHandler { [self] in
+					finish(.failure(Atproto.DNSTXTFetcherError.timedOut))
+				}
+				timer.resume()
+				deadline = timer
+			case .running, .ended:
+				preconditionFailure("a lookup is installed once")
 			}
 		}
 
 		private func handle(_ reply: DNSSDReply) {
-			guard continuation != nil else { return }
 			switch reply {
 			case .error(let code):
 				switch Int(code) {
@@ -72,11 +108,19 @@
 		}
 
 		private func finish(_ result: Result<[String], any Error>) {
-			guard let continuation else { return }
-			self.continuation = nil
-			stop?()
-			stop = nil
-			continuation.resume(with: result)
+			switch state {
+			case .idle:
+				state = .endedEarly(result)
+			case .running(let continuation):
+				state = .ended
+				deadline?.cancel()
+				deadline = nil
+				stop?()
+				stop = nil
+				continuation.resume(with: result)
+			case .endedEarly, .ended:
+				break
+			}
 		}
 	}
 #endif
