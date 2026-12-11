@@ -18,29 +18,55 @@ extension Atproto {
 		public static let cloudflare = URL(string: "https://cloudflare-dns.com/dns-query")!
 		public static let google = URL(string: "https://dns.google/dns-query")!
 		/// Cloudflare first, Google as fallback if the former is blocked or down.
+		@available(
+			*, deprecated,
+			message:
+				"A fixed provider list can't follow regional blocking; pass the current provider via init(fetcher:timeout:providers:)."
+		)
 		public static let defaultProviders = [cloudflare, google]
 
 		let fetcher: any HTTPFetcher
-		let serverURLs: [URL]
+		let providers: @Sendable () async -> [URL]
 		let timeout: Duration
 
 		/// `serverURLs` is a plain, ordered list of providers to try in turn - not
 		/// hardcoded to `defaultProviders` - so a caller can point this at a
 		/// self-hosted or region-specific DoH resolver instead.
+		@available(
+			*, deprecated,
+			message:
+				"A fixed provider list can't follow regional blocking; use init(fetcher:timeout:providers:)."
+		)
 		public init(
 			fetcher: any HTTPFetcher,
 			serverURLs: [URL] = DoHTXTFetcher.defaultProviders,
 			timeout: Duration = .seconds(5)
 		) {
+			self.init(fetcher: fetcher, timeout: timeout) { serverURLs }
+		}
+
+		/// Creates a fetcher that asks `providers` for its DoH providers at the start
+		/// of every query.
+		///
+		/// A provider choice that changes at runtime applies from the next query on.
+		/// The returned list is tried in order, as with `serverURLs`; an empty list
+		/// throws `DNSTXTFetcherError.noProvidersConfigured`. `providers` is awaited
+		/// before any request and isn't covered by `timeout`, so keep it quick.
+		public init(
+			fetcher: any HTTPFetcher,
+			timeout: Duration = .seconds(5),
+			providers: @escaping @Sendable () async -> [URL]
+		) {
 			self.fetcher = fetcher
-			self.serverURLs = serverURLs
 			self.timeout = timeout
+			self.providers = providers
 		}
 
 		/// Tries each provider in order. Only advances on failure - a network error,
 		/// a non-2xx, a malformed response, or that provider's own timeout. A clean
 		/// NXDOMAIN is a real answer (no record), not a reason to try the next host.
 		public func txtRecords(name: String) async throws -> [String] {
+			let serverURLs = await providers()
 			guard !serverURLs.isEmpty else {
 				throw DNSTXTFetcherError.noProvidersConfigured
 			}

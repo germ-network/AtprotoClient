@@ -178,4 +178,75 @@ struct DoHTXTFetcherTests {
 		// regression here would try `google` next instead of stopping.
 		#expect(fetcher.requestedURLs.count <= 1)
 	}
+
+	// MARK: - provider source
+
+	/// The provider choice can change between queries, so the source is read
+	/// at the start of each query - once, not once per provider tried.
+	@Test func providersAreReadAtTheStartOfEveryQuery() async throws {
+		let answer = DNSFixtures.txtResponse(
+			question: "_atproto.example.com", text: "did=did:plc:abc")
+		let ok = ScriptedFetcher.Behavior.response(
+			.init(data: answer, response: .init(status: .ok)))
+		let failure = ScriptedFetcher.Behavior.response(
+			.init(data: Data(), response: .init(status: .internalServerError)))
+		// Query 1: cloudflare fails, google answers. Query 2: google only.
+		let fetcher = ScriptedFetcher([failure, ok, ok])
+		let lists = [[cloudflare, google], [google]]
+		let reads = ProviderReads()
+		let txtFetcher = Atproto.DoHTXTFetcher(fetcher: fetcher) {
+			lists[min(await reads.next(), lists.count - 1)]
+		}
+
+		_ = try await txtFetcher.txtRecords(name: "_atproto.example.com")
+		#expect(await reads.count == 1)
+		#expect(fetcher.requestedURLs == [cloudflare, google])
+
+		_ = try await txtFetcher.txtRecords(name: "_atproto.example.com")
+		#expect(await reads.count == 2)
+		#expect(fetcher.requestedURLs == [cloudflare, google, google])
+	}
+
+	/// Callers of the list-based initializer, with its defaults, compile and
+	/// behave as before alongside the provider-source initializer.
+	@Test func listInitializerDefaultsStillApply() async throws {
+		let answer = DNSFixtures.txtResponse(
+			question: "_atproto.example.com", text: "did=did:plc:abc")
+		let ok = ScriptedFetcher.Behavior.response(
+			.init(data: answer, response: .init(status: .ok)))
+
+		let defaults = ScriptedFetcher([ok])
+		_ = try await Atproto.DoHTXTFetcher(fetcher: defaults)
+			.txtRecords(name: "_atproto.example.com")
+		#expect(defaults.requestedURLs == [cloudflare])
+
+		let shortTimeout = ScriptedFetcher([.hang])
+		let start = ContinuousClock.now
+		await #expect(throws: Atproto.DNSTXTFetcherError.timedOut) {
+			try await Atproto.DoHTXTFetcher(
+				fetcher: shortTimeout, timeout: .milliseconds(50)
+			).txtRecords(name: "_atproto.example.com")
+		}
+		#expect(ContinuousClock.now - start < .seconds(2))
+		#expect(shortTimeout.requestedURLs == Atproto.DoHTXTFetcher.defaultProviders)
+	}
+
+	@Test func anEmptyProviderSourceThrowsNoProvidersConfigured() async throws {
+		let fetcher = ScriptedFetcher([.hang])
+		let txtFetcher = Atproto.DoHTXTFetcher(fetcher: fetcher) { [] }
+
+		await #expect(throws: Atproto.DNSTXTFetcherError.noProvidersConfigured) {
+			try await txtFetcher.txtRecords(name: "_atproto.example.com")
+		}
+		#expect(fetcher.requestedURLs.isEmpty)
+	}
+}
+
+private actor ProviderReads {
+	private(set) var count = 0
+
+	func next() -> Int {
+		defer { count += 1 }
+		return count
+	}
 }
