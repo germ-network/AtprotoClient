@@ -18,6 +18,11 @@ extension Atproto {
 		public static let cloudflare = URL(string: "https://cloudflare-dns.com/dns-query")!
 		public static let google = URL(string: "https://dns.google/dns-query")!
 		/// Cloudflare first, Google as fallback if the former is blocked or down.
+		@available(
+			*, deprecated,
+			message:
+				"A fixed provider list can't follow regional blocking; pass the current provider via init(fetcher:timeout:providers:)."
+		)
 		public static let defaultProviders = [cloudflare, google]
 
 		let fetcher: any HTTPFetcher
@@ -27,6 +32,11 @@ extension Atproto {
 		/// `serverURLs` is a plain, ordered list of providers to try in turn - not
 		/// hardcoded to `defaultProviders` - so a caller can point this at a
 		/// self-hosted or region-specific DoH resolver instead.
+		@available(
+			*, deprecated,
+			message:
+				"A fixed provider list can't follow regional blocking; use init(fetcher:timeout:providers:)."
+		)
 		public init(
 			fetcher: any HTTPFetcher,
 			serverURLs: [URL] = DoHTXTFetcher.defaultProviders,
