@@ -12,63 +12,162 @@
 
 	@testable import AtprotoClientDNSSD
 
+	private let txtType = UInt16(kDNSServiceType_TXT)
+	private let cnameType = UInt16(kDNSServiceType_CNAME)
+
+	private func txtRdata(_ text: String) -> [UInt8] {
+		[UInt8(text.utf8.count)] + Array(text.utf8)
+	}
+
+	private func txt(_ text: String, added: Bool = true, moreComing: Bool = false)
+		-> DNSSDReply
+	{
+		.record(
+			isAdded: added, moreComing: moreComing, recordType: txtType,
+			rdata: txtRdata(text))
+	}
+
+	private func code(_ value: Int) -> DNSServiceErrorType {
+		DNSServiceErrorType(value)
+	}
+
+	/// A `DNSSDQuery` that plays a script of replies on the lookup's queue once
+	/// `start` has returned, as dnssd does, and counts starts and stops.
+	private final class ScriptedQuery: @unchecked Sendable {
+		private let lock = NSLock()
+		private var _starts = 0
+		private var _stops = 0
+
+		let script: [DNSSDReply]
+		let startError: (any Error)?
+
+		init(_ script: [DNSSDReply] = [], startError: (any Error)? = nil) {
+			self.script = script
+			self.startError = startError
+		}
+
+		var starts: Int { lock.withLock { _starts } }
+		var stops: Int { lock.withLock { _stops } }
+
+		var query: DNSSDQuery {
+			DNSSDQuery { [self] _, queue, onReply in
+				if let startError { throw startError }
+				lock.withLock {
+					_starts += 1
+				}
+				queue.async {
+					for reply in self.script { onReply(reply) }
+				}
+				return { [self] in
+					dispatchPrecondition(condition: .onQueue(queue))
+					lock.withLock { _stops += 1 }
+				}
+			}
+		}
+
+		func fetcher(timeout: Duration = .seconds(30)) -> Atproto.DNSSDTXTFetcher {
+			.init(timeout: timeout, query: query)
+		}
+	}
+
 	/// Replies are scripted through `DNSSDQuery`, so every outcome of a lookup can
 	/// be forced without the network.
 	struct DNSSDTXTFetcherReplyTests {
+		private func lookup(_ script: [DNSSDReply]) async throws -> [String] {
+			try await ScriptedQuery(script).fetcher()
+				.txtRecords(name: "_atproto.example.com")
+		}
+
 		@Test func returnsEveryTXTRecordOnceTheBatchCompletes() async throws {
-			Issue.record("pending")
+			let records = try await lookup([
+				txt("did=did:plc:a", moreComing: true), txt("did=did:plc:b"),
+			])
+			#expect(records == ["did=did:plc:a", "did=did:plc:b"])
 		}
 
 		/// CNAME intermediates arrive as a batch with no TXT answer in it; that
 		/// batch is not the answer.
 		@Test func waitsPastABatchWithNoTXTAnswer() async throws {
-			Issue.record("pending")
+			let cname = DNSSDReply.record(
+				isAdded: true, moreComing: false, recordType: cnameType,
+				rdata: [1, 2])
+			let records = try await lookup([cname, txt("did=did:plc:a")])
+			#expect(records == ["did=did:plc:a"])
 		}
 
 		/// A reply without `kDNSServiceFlagsAdd` withdraws a record; it is never
 		/// returned as an answer.
 		@Test func ignoresRecordRemovals() async throws {
-			Issue.record("pending")
+			let records = try await lookup([
+				txt("did=did:plc:old", added: false, moreComing: true),
+				txt("did=did:plc:a"),
+			])
+			#expect(records == ["did=did:plc:a"])
 		}
 
 		/// Withdrawing a record is still a reply in the batch: a batch that ends on
 		/// a removal ends the lookup like any other.
 		@Test func aBatchEndingOnARemovalStillEndsTheLookup() async throws {
-			Issue.record("pending")
+			let records = try await lookup([
+				txt("did=did:plc:a", moreComing: true),
+				txt("did=did:plc:old", added: false),
+				txt("did=did:plc:late"),
+			])
+			#expect(records == ["did=did:plc:a"])
 		}
 
 		/// A TXT reply with no rdata carries no character-string; it is skipped,
 		/// not returned as an empty record.
 		@Test func skipsATXTReplyWithNoRdata() async throws {
-			Issue.record("pending")
+			let empty = DNSSDReply.record(
+				isAdded: true, moreComing: true, recordType: txtType, rdata: [])
+			let records = try await lookup([empty, txt("did=did:plc:a")])
+			#expect(records == ["did=did:plc:a"])
 		}
 
 		/// A negative reply ends the lookup with whatever TXT records were already
 		/// collected - normally none.
 		@Test func aNegativeReplyKeepsRecordsAlreadyCollected() async throws {
-			Issue.record("pending")
+			let records = try await lookup([
+				txt("did=did:plc:a", moreComing: true),
+				.error(code(kDNSServiceErr_NoSuchRecord)),
+			])
+			#expect(records == ["did=did:plc:a"])
 		}
 
 		@Test func noSuchNameIsAnEmptyAnswer() async throws {
-			Issue.record("pending")
+			let records = try await lookup([.error(code(kDNSServiceErr_NoSuchName))])
+			#expect(records == [])
 		}
 
 		@Test func noSuchRecordIsAnEmptyAnswer() async throws {
-			Issue.record("pending")
+			let records = try await lookup([.error(code(kDNSServiceErr_NoSuchRecord))])
+			#expect(records == [])
 		}
 
 		/// A resolver timeout is a failure the caller must be able to tell apart
 		/// from "no record".
 		@Test func dnssdTimeoutThrowsTimedOutNotAnEmptyAnswer() async throws {
-			Issue.record("pending")
+			await #expect(throws: Atproto.DNSTXTFetcherError.timedOut) {
+				try await lookup([.error(code(kDNSServiceErr_Timeout))])
+			}
 		}
 
 		@Test func otherDNSSDErrorsThrowResolverFailureWithTheirCode() async throws {
-			Issue.record("pending")
+			let failure = code(kDNSServiceErr_ServiceNotRunning)
+			await #expect(
+				throws: Atproto.DNSTXTFetcherError.resolverFailure(code: failure)
+			) {
+				try await lookup([.error(failure)])
+			}
 		}
 
 		@Test func aQueryThatFailsToStartThrowsResolverFailure() async throws {
-			Issue.record("pending")
+			let failure = Atproto.DNSTXTFetcherError.resolverFailure(code: 42)
+			let fake = ScriptedQuery(startError: failure)
+			await #expect(throws: failure) {
+				try await fake.fetcher().txtRecords(name: "_atproto.example.com")
+			}
 		}
 	}
 

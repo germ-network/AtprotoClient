@@ -24,7 +24,8 @@
 	/// that stops it.
 	///
 	/// `start` is called on `queue` and never delivers a reply before it returns.
-	/// The stop function must be called on `queue`, exactly once; no reply is
+	/// Throws `DNSTXTFetcherError.resolverFailure(code:)` when the query cannot
+	/// start. The stop function must be called on `queue`, exactly once; no reply is
 	/// delivered after it returns. A seam over `DNSServiceQueryRecord` so the
 	/// lookup's lifecycle can be driven by scripted replies in tests.
 	struct DNSSDQuery: Sendable {
