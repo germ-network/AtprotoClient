@@ -32,7 +32,7 @@ extension Atproto {
 		/// conformer in this package today; kept so a platform-specific conformer
 		/// added later doesn't need a breaking change to this enum.
 		case resolverFailure(code: Int32)
-		/// `DoHTXTFetcher` was constructed with no providers to try - a caller
+		/// `DoHTXTFetcher` had no providers to try when the query started - a caller
 		/// misconfiguration, not a network failure, so kept distinct from `timedOut`.
 		case noProvidersConfigured
 

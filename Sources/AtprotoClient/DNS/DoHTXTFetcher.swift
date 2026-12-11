@@ -21,7 +21,7 @@ extension Atproto {
 		public static let defaultProviders = [cloudflare, google]
 
 		let fetcher: any HTTPFetcher
-		let serverURLs: [URL]
+		let providers: @Sendable () async -> [URL]
 		let timeout: Duration
 
 		/// `serverURLs` is a plain, ordered list of providers to try in turn - not
@@ -32,9 +32,7 @@ extension Atproto {
 			serverURLs: [URL] = DoHTXTFetcher.defaultProviders,
 			timeout: Duration = .seconds(5)
 		) {
-			self.fetcher = fetcher
-			self.serverURLs = serverURLs
-			self.timeout = timeout
+			self.init(fetcher: fetcher, timeout: timeout) { serverURLs }
 		}
 
 		/// Creates a fetcher that asks `providers` for its DoH providers at the start
@@ -42,19 +40,23 @@ extension Atproto {
 		///
 		/// A provider choice that changes at runtime applies from the next query on.
 		/// The returned list is tried in order, as with `serverURLs`; an empty list
-		/// throws `DNSTXTFetcherError.noProvidersConfigured`.
+		/// throws `DNSTXTFetcherError.noProvidersConfigured`. `providers` is awaited
+		/// before any request and isn't covered by `timeout`, so keep it quick.
 		public init(
 			fetcher: any HTTPFetcher,
 			timeout: Duration = .seconds(5),
 			providers: @escaping @Sendable () async -> [URL]
 		) {
-			fatalError("not implemented")
+			self.fetcher = fetcher
+			self.timeout = timeout
+			self.providers = providers
 		}
 
 		/// Tries each provider in order. Only advances on failure - a network error,
 		/// a non-2xx, a malformed response, or that provider's own timeout. A clean
 		/// NXDOMAIN is a real answer (no record), not a reason to try the next host.
 		public func txtRecords(name: String) async throws -> [String] {
+			let serverURLs = await providers()
 			guard !serverURLs.isEmpty else {
 				throw DNSTXTFetcherError.noProvidersConfigured
 			}
