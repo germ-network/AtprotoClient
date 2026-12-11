@@ -178,4 +178,22 @@ struct DoHTXTFetcherTests {
 		// regression here would try `google` next instead of stopping.
 		#expect(fetcher.requestedURLs.count <= 1)
 	}
+
+	// MARK: - provider source
+
+	/// The provider choice can change between queries, so the source is read
+	/// at the start of each query - once, not once per provider tried.
+	@Test func providersAreReadAtTheStartOfEveryQuery() async throws {
+		Issue.record("pending")
+	}
+
+	/// Callers of the list-based initializer, with its defaults, compile and
+	/// behave as before alongside the provider-source initializer.
+	@Test func listInitializerDefaultsStillApply() async throws {
+		Issue.record("pending")
+	}
+
+	@Test func anEmptyProviderSourceThrowsNoProvidersConfigured() async throws {
+		Issue.record("pending")
+	}
 }

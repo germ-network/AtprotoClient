@@ -37,6 +37,20 @@ extension Atproto {
 			self.timeout = timeout
 		}
 
+		/// Creates a fetcher that asks `providers` for its DoH providers at the start
+		/// of every query.
+		///
+		/// A provider choice that changes at runtime applies from the next query on.
+		/// The returned list is tried in order, as with `serverURLs`; an empty list
+		/// throws `DNSTXTFetcherError.noProvidersConfigured`.
+		public init(
+			fetcher: any HTTPFetcher,
+			timeout: Duration = .seconds(5),
+			providers: @escaping @Sendable () async -> [URL]
+		) {
+			fatalError("not implemented")
+		}
+
 		/// Tries each provider in order. Only advances on failure - a network error,
 		/// a non-2xx, a malformed response, or that provider's own timeout. A clean
 		/// NXDOMAIN is a real answer (no record), not a reason to try the next host.

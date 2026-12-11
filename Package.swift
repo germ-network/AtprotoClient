@@ -13,6 +13,9 @@ let package = Package(
 			targets: ["AtprotoClient"],
 		),
 		.library(name: "AtprotoClientMocks", targets: ["AtprotoClientMocks"]),
+		// TXT lookups through the system resolver; compiles to an empty module
+		// off Apple platforms.
+		.library(name: "AtprotoClientDNSSD", targets: ["AtprotoClientDNSSD"]),
 	],
 	dependencies: [
 		.package(
@@ -56,6 +59,14 @@ let package = Package(
 				.product(name: "HTTPTypes", package: "swift-http-types"),
 				.product(name: "Mockable", package: "AtprotoTypes"),
 			]
+		),
+		.target(
+			name: "AtprotoClientDNSSD",
+			dependencies: ["AtprotoClient", "AtprotoTypes"]
+		),
+		.testTarget(
+			name: "AtprotoClientDNSSDTests",
+			dependencies: ["AtprotoClient", "AtprotoClientDNSSD", "AtprotoTypes"]
 		),
 		.testTarget(
 			name: "AtprotoClientTests",
