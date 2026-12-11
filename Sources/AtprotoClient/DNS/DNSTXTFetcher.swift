@@ -28,9 +28,9 @@ extension Atproto {
 		/// Malformed DNS wire-format response - see `DNSWireFormat.DecodeError`.
 		case malformedResponse(DNSWireFormat.DecodeError)
 		/// A platform system resolver reported failure with its own error code -
-		/// not a DNS RCODE, so kept distinct from `serverError`. Unused by any
-		/// conformer in this package today; kept so a platform-specific conformer
-		/// added later doesn't need a breaking change to this enum.
+		/// not a DNS RCODE, so kept distinct from `serverError`. Thrown by
+		/// `DNSSDTXTFetcher` (the `AtprotoClientDNSSD` product), carrying a
+		/// `DNSServiceErrorType`.
 		case resolverFailure(code: Int32)
 		/// `DoHTXTFetcher` had no providers to try when the query started - a caller
 		/// misconfiguration, not a network failure, so kept distinct from `timedOut`.

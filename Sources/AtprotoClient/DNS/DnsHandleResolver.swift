@@ -21,9 +21,9 @@ extension Atproto {
 		let txtFetcher: any DNSTXTFetcher
 
 		/// `DoHTXTFetcher`, over a redirect-refusing `HTTPFetcher`, is the
-		/// conformer this package ships - portable everywhere, unlike a
-		/// platform system resolver. Pass a platform-specific `DNSTXTFetcher`
-		/// to use one instead.
+		/// conformer this package ships for every platform. On Apple platforms,
+		/// `DNSSDTXTFetcher` (the `AtprotoClientDNSSD` product) resolves through the
+		/// system's own DNS service instead. Pass either, or your own conformer.
 		public init(txtFetcher: any DNSTXTFetcher) {
 			self.txtFetcher = txtFetcher
 		}

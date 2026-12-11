@@ -335,36 +335,109 @@
 
 	/// Against the real system resolver.
 	struct DNSSDTXTFetcherSystemTests {
+		private final class Token: Sendable {}
+
+		private func nonexistentName() -> String { "_atproto.\(UUID().uuidString).invalid" }
+
 		@Test func aNonexistentNameIsAnEmptyAnswer() async throws {
-			Issue.record("pending")
+			let records = try await Atproto.DNSSDTXTFetcher()
+				.txtRecords(name: nonexistentName())
+			#expect(records == [])
 		}
 
 		/// dnssd rejects a malformed name when the query starts; the failure is
 		/// reported with dnssd's code and the query's resources are released.
 		@Test func aMalformedNameThrowsResolverFailure() async throws {
-			Issue.record("pending")
+			await #expect(
+				throws: Atproto.DNSTXTFetcherError.resolverFailure(
+					code: DNSServiceErrorType(kDNSServiceErr_BadParam))
+			) {
+				try await Atproto.DNSSDTXTFetcher().txtRecords(name: "a..b")
+			}
 		}
 
 		/// Lookups cancelled at varying points while live each end exactly once,
 		/// with `CancellationError` or their answer, and stop their dnssd query
 		/// outside its callback without crashing.
 		@Test func cancellingLiveLookupsMidFlightEndsEachOnce() async throws {
-			Issue.record("pending")
+			let fetcher = Atproto.DNSSDTXTFetcher()
+			// Names under a real zone go upstream, so the queries are still in flight
+			// when cancelled.
+			let names = (0..<50).map { _ in "_atproto.\(UUID().uuidString).example.com"
+			}
+
+			let outcomes = await withTaskGroup(of: String.self) { group in
+				for (index, name) in names.enumerated() {
+					group.addTask {
+						let lookup = Task {
+							try await fetcher.txtRecords(name: name)
+						}
+						try? await Task.sleep(
+							for: .milliseconds(index % 21))
+						lookup.cancel()
+						do {
+							return try await lookup.value.isEmpty
+								? "empty" : "records"
+						} catch is CancellationError {
+							return "cancelled"
+						} catch {
+							return "\(error)"
+						}
+					}
+				}
+				return await group.reduce(into: []) { $0.append($1) }
+			}
+
+			#expect(outcomes.count == names.count)
+			#expect(outcomes.contains("cancelled"))
+			#expect(outcomes.allSatisfy { $0 == "empty" || $0 == "cancelled" })
 		}
 
 		@Test func findsTheTXTRecordOfAKnownHandle() async throws {
-			Issue.record("pending")
+			let records = try await Atproto.DNSSDTXTFetcher()
+				.txtRecords(name: "_atproto.pfrazee.com")
+			#expect(records.contains { $0.hasPrefix("did=did:plc:") })
 		}
 
 		/// The system query holds its reply handler only while running: once
 		/// stopped, nothing it captured stays alive.
 		@Test func aStoppedSystemQueryReleasesItsReplyHandler() async throws {
-			Issue.record("pending")
+			let queue = DispatchQueue(label: "test.system-query")
+			weak var weakToken: Token?
+			let stop: @Sendable () -> Void
+			do {
+				let token = Token()
+				weakToken = token
+				stop = try queue.sync {
+					try DNSSDQuery.system.start(nonexistentName(), queue) { _ in
+						_ = token
+					}
+				}
+			}
+			#expect(weakToken != nil)
+
+			queue.sync { stop() }
+
+			#expect(weakToken == nil)
 		}
 
 		/// A system query that fails to start keeps nothing it was given alive.
 		@Test func aSystemQueryThatFailsToStartReleasesItsReplyHandler() async throws {
-			Issue.record("pending")
+			let queue = DispatchQueue(label: "test.system-query")
+			weak var weakToken: Token?
+			do {
+				let token = Token()
+				weakToken = token
+				#expect(throws: Atproto.DNSTXTFetcherError.self) {
+					try queue.sync {
+						try DNSSDQuery.system.start("a..b", queue) { _ in
+							_ = token
+						}
+					}
+				}
+			}
+
+			#expect(weakToken == nil)
 		}
 	}
 #endif
