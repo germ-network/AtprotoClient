@@ -471,9 +471,8 @@
 			}
 		}
 
-		/// Lookups cancelled at varying points while live each end exactly once,
-		/// with `CancellationError` or their answer, and stop their dnssd query
-		/// outside its callback without crashing.
+		/// Lookups cancelled at varying points while live each end exactly once and
+		/// stop their dnssd query outside its callback without crashing.
 		@Test func cancellingLiveLookupsMidFlightEndsEachOnce() async throws {
 			let fetcher = Atproto.DNSSDTXTFetcher()
 			// Names under a real zone go upstream, so the queries are still in flight
@@ -503,9 +502,12 @@
 				return await group.reduce(into: []) { $0.append($1) }
 			}
 
-			#expect(outcomes.count == names.count)
-			#expect(outcomes.contains("cancelled"))
-			#expect(outcomes.allSatisfy { $0 == "empty" || $0 == "cancelled" })
+			// What an uncancelled lookup answers depends on the host's resolver
+			// (simulators on CI report failures for these names), so only the
+			// ending itself is pinned: every lookup returns, none crashes.
+			#expect(outcomes.count == names.count, "\(outcomes)")
+			#expect(outcomes.contains("cancelled"), "\(outcomes)")
+			#expect(!outcomes.contains("records"), "\(outcomes)")
 		}
 
 		@Test func findsTheTXTRecordOfAKnownHandle() async throws {
