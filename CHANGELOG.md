@@ -1,5 +1,11 @@
 # @germ-network/atprotoclient
 
+## 0.16.0
+
+### Minor Changes
+
+- [#77](https://github.com/germ-network/AtprotoClient/pull/77) [`cffdd88`](https://github.com/germ-network/AtprotoClient/commit/cffdd8866a82229bd94715f06142b5ac40dcf8fb) Thanks [@germ-mark-llm](https://github.com/germ-mark-llm)! - Add the `AtprotoClientDNSSD` product with `Atproto.DNSSDTXTFetcher`, a `DNSTXTFetcher` that resolves through the system's DNS service on Apple platforms, with a per-lookup deadline and prompt cancellation. `Atproto.DoHTXTFetcher` gains an initializer that reads its providers from a closure at the start of every query. `init(fetcher:serverURLs:timeout:)` and `defaultProviders` are deprecated in its favour: a fixed Cloudflare-first list can't follow a provider becoming unreachable.
+
 ## 0.15.0
 
 ### Minor Changes
