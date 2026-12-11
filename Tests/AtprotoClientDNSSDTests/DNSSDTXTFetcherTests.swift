@@ -420,6 +420,13 @@
 			}
 
 			fake.drain()
+			// The caller can resume before the lookup's queue drops its last
+			// reference, so allow a moment; a kept timer holds it for the
+			// full 30 s deadline.
+			let giveUp = ContinuousClock.now + .seconds(2)
+			while weakLookup != nil, ContinuousClock.now < giveUp {
+				try await Task.sleep(for: .milliseconds(10))
+			}
 			#expect(weakLookup == nil)
 		}
 
